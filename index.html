@@ -1,0 +1,1634 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>NADE Platform — National Agri Digital Ecosystem</title>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Tiro+Bangla:ital@0;1&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'Hind Siliguri','Noto Sans Bengali',sans-serif;background:#f0f7f0;-webkit-tap-highlight-color:transparent;}
+::-webkit-scrollbar{width:3px;}
+::-webkit-scrollbar-thumb{background:#c8e6c9;border-radius:4px;}
+input,select,button{font-family:'Hind Siliguri','Noto Sans Bengali',sans-serif;}
+@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes popIn{0%{transform:scale(.7);opacity:0}80%{transform:scale(1.05)}100%{transform:scale(1);opacity:1}}
+.fade-up{animation:fadeUp .32s ease both;}
+.pulse{animation:pulse 2s infinite;}
+.spin{animation:spin 1s linear infinite;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect,useRef,useContext,createContext} = React;
+
+// ── PALETTE ──────────────────────────────────────────────
+const C = {
+  g1:"#0d5c27", g2:"#1a7a35", g3:"#2d9e4f", g4:"#4cbb7a", gp:"#e6f4ea", gb:"#f0f7f0",
+  blue:"#1565c0", blue2:"#1976d2", bluep:"#e3f2fd",
+  orange:"#e65100", orange2:"#ef6c00", orangep:"#fff3e0",
+  brown:"#5d4037", brown2:"#8d6e63", brownp:"#efebe9",
+  purple:"#6a1b9a", purplep:"#f3e5f5",
+  red:"#c62828", redp:"#ffebee",
+  gold:"#f39c12",
+  text:"#1a1a1a", sub:"#555", muted:"#888", faint:"#bbb",
+  white:"#fff", card:"#fff",
+};
+
+// ── API LAYER ────────────────────────────────────────────
+// Everything below talks to the real Express/SQLite backend in ../server.
+// No demo data is hardcoded here anymore — it all comes from /api/*.
+const API_BASE = window.location.origin + "/api";
+const TOKEN_KEY = "nade_token";
+
+function getToken(){ return localStorage.getItem(TOKEN_KEY); }
+function setToken(t){ t ? localStorage.setItem(TOKEN_KEY,t) : localStorage.removeItem(TOKEN_KEY); }
+
+async function apiFetch(path, opts={}){
+  const headers = {"Content-Type":"application/json", ...(opts.headers||{})};
+  const token = getToken();
+  if(token) headers.Authorization = "Bearer "+token;
+  let res;
+  try{
+    res = await fetch(API_BASE+path, {...opts, headers});
+  }catch(e){
+    throw new Error("সার্ভারে সংযোগ করা যাচ্ছে না। ইন্টারনেট সংযোগ পরীক্ষা করুন।");
+  }
+  let data = {};
+  try{ data = await res.json(); }catch(e){ /* empty body */ }
+  if(!res.ok) throw new Error(data.error || `সার্ভার ত্রুটি (${res.status})`);
+  return data;
+}
+
+// ── AUTH CONTEXT ─────────────────────────────────────────
+const AuthContext = createContext(null);
+function useAuth(){ return useContext(AuthContext); }
+
+function AuthProvider({children}){
+  const [user,setUser] = useState(null);
+  const [checking,setChecking] = useState(true);
+
+  useEffect(()=>{
+    (async()=>{
+      if(!getToken()){ setChecking(false); return; }
+      try{
+        const d = await apiFetch("/auth/me");
+        setUser(d.user);
+      }catch(e){
+        setToken(null);
+      }
+      setChecking(false);
+    })();
+  },[]);
+
+  const login = async (phone,password)=>{
+    const d = await apiFetch("/auth/login",{method:"POST",body:JSON.stringify({phone,password})});
+    setToken(d.token); setUser(d.user);
+  };
+  const register = async (payload)=>{
+    const d = await apiFetch("/auth/register",{method:"POST",body:JSON.stringify(payload)});
+    setToken(d.token); setUser(d.user);
+  };
+  const logout = ()=>{ setToken(null); setUser(null); };
+
+  return (
+    <AuthContext.Provider value={{user,setUser,checking,login,register,logout}}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+// ── SHARED UI ─────────────────────────────────────────────
+function Badge({children,color=C.g3,bg=C.gp,style={}}){
+  return <span style={{background:bg,color,fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:20,...style}}>{children}</span>;
+}
+function Card({children,style={},onClick}){
+  return <div onClick={onClick} style={{background:C.white,borderRadius:16,padding:"14px 16px",boxShadow:"0 2px 12px rgba(0,0,0,0.07)",border:"1.5px solid #e8f5e9",cursor:onClick?"pointer":"default",...style}}>{children}</div>;
+}
+function Stars({r}){
+  const rr = r||0;
+  return <span style={{color:C.gold,fontSize:12}}>{"★".repeat(Math.round(rr))}{"☆".repeat(5-Math.round(rr))} <span style={{color:C.muted}}>{rr}</span></span>;
+}
+function Divider(){return <div style={{height:1,background:"#f0f0f0",margin:"10px 0"}}/>;}
+
+function Modal({children,onClose,title}){
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",zIndex:300,display:"flex",alignItems:"flex-end"}} onClick={onClose}>
+      <div style={{background:C.white,borderRadius:"22px 22px 0 0",padding:"20px 20px 32px",width:"100%",maxWidth:480,margin:"0 auto",boxSizing:"border-box",maxHeight:"88vh",overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
+        {title&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div style={{fontWeight:700,fontSize:17,color:C.text}}>{title}</div>
+          <button onClick={onClose} style={{background:"#f5f5f5",border:"none",borderRadius:"50%",width:32,height:32,fontSize:18,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
+        </div>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Toast({icon,title,subtitle,color=C.g1}){
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",zIndex:500,display:"flex",alignItems:"center",justifyContent:"center"}}>
+      <div style={{background:C.white,borderRadius:22,padding:36,textAlign:"center",margin:20,maxWidth:300,animation:"popIn .3s ease both",boxShadow:"0 20px 60px rgba(0,0,0,0.25)"}}>
+        <div style={{fontSize:64,marginBottom:12,lineHeight:1}}>{icon}</div>
+        <div style={{fontWeight:700,fontSize:17,color,marginBottom:6}}>{title}</div>
+        <div style={{color:C.sub,fontSize:14,lineHeight:1.5}}>{subtitle}</div>
+      </div>
+    </div>
+  );
+}
+
+function ErrorBanner({message,onClose}){
+  if(!message) return null;
+  return(
+    <div style={{background:C.redp,border:`1.5px solid ${C.red}55`,borderRadius:12,padding:"10px 14px",marginBottom:12,display:"flex",justifyContent:"space-between",gap:10,alignItems:"center"}}>
+      <span style={{fontSize:13,color:C.red}}>⚠️ {message}</span>
+      {onClose&&<button onClick={onClose} style={{background:"none",border:"none",color:C.red,fontSize:16,cursor:"pointer"}}>✕</button>}
+    </div>
+  );
+}
+
+function Spinner({label="লোড হচ্ছে..."}){
+  return(
+    <div style={{textAlign:"center",padding:"40px 0",color:C.muted}}>
+      <div className="spin" style={{width:32,height:32,border:`3px solid ${C.gp}`,borderTopColor:C.g1,borderRadius:"50%",margin:"0 auto 10px"}}/>
+      <div style={{fontSize:13}}>{label}</div>
+    </div>
+  );
+}
+
+function Btn({children,onClick,disabled,color=C.g1,color2=C.g3,style={},outlined=false}){
+  return(
+    <button onClick={onClick} disabled={disabled} style={{
+      background:disabled?"#ddd":outlined?"transparent":`linear-gradient(135deg,${color},${color2})`,
+      color:disabled?"#999":outlined?color:C.white,
+      border:outlined?`2px solid ${color}`:"none",
+      borderRadius:13,padding:"13px 20px",fontSize:15,fontWeight:700,
+      cursor:disabled?"default":"pointer",width:"100%",
+      fontFamily:"inherit",...style
+    }}>{children}</button>
+  );
+}
+
+function KYCBadge({verified}){
+  return verified
+    ?<span style={{background:"#e8f5e9",color:C.g1,fontSize:10,fontWeight:700,padding:"2px 7px",borderRadius:20,border:`1px solid ${C.g3}`}}>✓ KYC যাচাই</span>
+    :<span style={{background:"#fff3e0",color:C.orange,fontSize:10,fontWeight:700,padding:"2px 7px",borderRadius:20,border:`1px solid #ffb74d`}}>⏳ যাচাই বাকি</span>;
+}
+function EscrowTag(){
+  return <span style={{background:"#e3f2fd",color:C.blue,fontSize:10,fontWeight:700,padding:"2px 7px",borderRadius:20}}>🔒 Escrow</span>;
+}
+function TabBar({tabs,active,onChange,color=C.g1}){
+  return(
+    <div style={{display:"flex",gap:5,marginBottom:14,background:"#f0f0f0",borderRadius:12,padding:4}}>
+      {tabs.map(([k,l])=>(
+        <button key={k} onClick={()=>onChange(k)} style={{flex:1,padding:"8px 4px",border:"none",borderRadius:9,cursor:"pointer",background:active===k?C.white:"transparent",color:active===k?color:C.muted,fontWeight:700,fontSize:11,fontFamily:"inherit",boxShadow:active===k?"0 1px 4px rgba(0,0,0,0.12)":"none",transition:"all .15s"}}>{l}</button>
+      ))}
+    </div>
+  );
+}
+function StatRow({items}){
+  return(
+    <div style={{display:"flex",gap:8,marginBottom:14}}>
+      {items.map(([v,l,c=C.g1,bg=C.gp])=>(
+        <div key={l} style={{flex:1,background:bg,borderRadius:12,padding:"10px 6px",textAlign:"center"}}>
+          <div style={{color:c,fontSize:16,fontWeight:800}}>{v}</div>
+          <div style={{color:C.muted,fontSize:10,marginTop:1}}>{l}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── AUTH SCREEN ────────────────────────────────────────────
+function AuthScreen(){
+  const {login,register} = useAuth();
+  const [mode,setMode] = useState("login"); // login | register
+  const [form,setForm] = useState({name:"",phone:"",password:"",location:""});
+  const [err,setErr] = useState("");
+  const [loading,setLoading] = useState(false);
+  const upd=(k,v)=>setForm(f=>({...f,[k]:v}));
+
+  const submit = async ()=>{
+    setErr(""); setLoading(true);
+    try{
+      if(mode==="login") await login(form.phone.trim(), form.password);
+      else await register({name:form.name.trim(),phone:form.phone.trim(),password:form.password,location:form.location.trim()});
+    }catch(e){ setErr(e.message); }
+    setLoading(false);
+  };
+
+  return(
+    <div style={{minHeight:"100vh",background:`linear-gradient(135deg,${C.g1},${C.g3})`,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+      <div style={{background:C.white,borderRadius:20,padding:26,width:"100%",maxWidth:380,boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}} className="fade-up">
+        <div style={{textAlign:"center",marginBottom:20}}>
+          <div style={{fontSize:44,marginBottom:6}}>🌾</div>
+          <div style={{fontWeight:800,fontSize:20,color:C.g1}}>NADE Platform</div>
+          <div style={{fontSize:12,color:C.muted}}>National Agri Digital Ecosystem</div>
+        </div>
+
+        <div style={{display:"flex",gap:6,marginBottom:18,background:"#f0f0f0",borderRadius:12,padding:4}}>
+          {[["login","লগইন"],["register","নতুন অ্যাকাউন্ট"]].map(([k,l])=>(
+            <button key={k} onClick={()=>{setMode(k);setErr("");}} style={{flex:1,padding:"9px 4px",border:"none",borderRadius:9,cursor:"pointer",background:mode===k?C.white:"transparent",color:mode===k?C.g1:C.muted,fontWeight:700,fontSize:13,fontFamily:"inherit",boxShadow:mode===k?"0 1px 4px rgba(0,0,0,0.12)":"none"}}>{l}</button>
+          ))}
+        </div>
+
+        <ErrorBanner message={err} onClose={()=>setErr("")}/>
+
+        {mode==="register"&&<div style={{marginBottom:12}}>
+          <div style={{fontSize:13,fontWeight:600,marginBottom:5,color:C.sub}}>পুরো নাম</div>
+          <input value={form.name} onChange={e=>upd("name",e.target.value)} placeholder="যেমন: রহিম উদ্দিন" style={{width:"100%",padding:"11px 13px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+        </div>}
+
+        <div style={{marginBottom:12}}>
+          <div style={{fontSize:13,fontWeight:600,marginBottom:5,color:C.sub}}>মোবাইল নম্বর</div>
+          <input value={form.phone} onChange={e=>upd("phone",e.target.value)} placeholder="017XXXXXXXX" style={{width:"100%",padding:"11px 13px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+        </div>
+
+        {mode==="register"&&<div style={{marginBottom:12}}>
+          <div style={{fontSize:13,fontWeight:600,marginBottom:5,color:C.sub}}>এলাকা (ঐচ্ছিক)</div>
+          <input value={form.location} onChange={e=>upd("location",e.target.value)} placeholder="যেমন: নওগাঁ সদর" style={{width:"100%",padding:"11px 13px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+        </div>}
+
+        <div style={{marginBottom:18}}>
+          <div style={{fontSize:13,fontWeight:600,marginBottom:5,color:C.sub}}>পাসওয়ার্ড</div>
+          <input type="password" value={form.password} onChange={e=>upd("password",e.target.value)} placeholder="কমপক্ষে ৬ অক্ষর" style={{width:"100%",padding:"11px 13px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+        </div>
+
+        <Btn onClick={submit} disabled={loading||!form.phone||!form.password||(mode==="register"&&!form.name)}>
+          {loading?"⏳ অপেক্ষা করুন...":mode==="login"?"লগইন করুন":"অ্যাকাউন্ট তৈরি করুন"}
+        </Btn>
+
+        {mode==="login"&&<div style={{marginTop:14,background:C.gp,borderRadius:10,padding:10,fontSize:11,color:C.g1,lineHeight:1.6}}>
+          <b>ডেমো লগইন:</b><br/>ফোন: 01711000000<br/>পাসওয়ার্ড: password123
+        </div>}
+      </div>
+    </div>
+  );
+}
+
+// ── CROP MODULE ───────────────────────────────────────────
+function CropModule(){
+  const {user} = useAuth();
+  const [tab,setTab]=useState("list");
+  const [crops,setCrops]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [err,setErr]=useState("");
+  const [sel,setSel]=useState(null);
+  const [bid,setBid]=useState("");
+  const [bidErr,setBidErr]=useState("");
+  const [bidLoading,setBidLoading]=useState(false);
+  const [toast,setToast]=useState(null);
+  const [search,setSearch]=useState("");
+  const [grade,setGrade]=useState("সব");
+
+  const loadCrops = async ()=>{
+    setLoading(true); setErr("");
+    try{
+      const q = new URLSearchParams({search, grade}).toString();
+      const d = await apiFetch("/crops?"+q);
+      setCrops(d.crops);
+    }catch(e){ setErr(e.message); }
+    setLoading(false);
+  };
+  useEffect(()=>{ loadCrops(); },[]);
+  useEffect(()=>{ const t=setTimeout(loadCrops,300); return ()=>clearTimeout(t); },[search,grade]);
+
+  const fire=(icon,title,sub)=>{setToast({icon,title,sub});setTimeout(()=>{setToast(null);setSel(null);setBid("");},2000);};
+
+  const placeBid = async ()=>{
+    if(!user){ setBidErr("বিড দিতে লগইন করতে হবে"); return; }
+    if(!bid||isNaN(bid)) return;
+    setBidLoading(true); setBidErr("");
+    try{
+      const d = await apiFetch(`/crops/${sel.id}/bids`,{method:"POST",body:JSON.stringify({amount:Number(bid)})});
+      setSel(d.crop);
+      setCrops(cs=>cs.map(c=>c.id===d.crop.id?d.crop:c));
+      fire("🎉","বিড সফল হয়েছে!","কৃষক শীঘ্রই আপনার সাথে যোগাযোগ করবেন");
+    }catch(e){ setBidErr(e.message); }
+    setBidLoading(false);
+  };
+
+  return(
+    <div className="fade-up">
+      {toast&&<Toast {...toast}/>}
+      <TabBar tabs={[["list","ফসলের তালিকা"],["prices","দাম সূচক"],["sell","বিক্রি করুন"]]} active={tab} onChange={setTab}/>
+
+      {tab==="list"&&<>
+        <div style={{display:"flex",gap:8,marginBottom:12}}>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 ফসল খুঁজুন..." style={{flex:1,padding:"10px 13px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none"}}/>
+          <select value={grade} onChange={e=>setGrade(e.target.value)} style={{padding:"10px 8px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:13,outline:"none"}}>
+            {["সব","A+","A","B+","B"].map(g=><option key={g}>{g}</option>)}
+          </select>
+        </div>
+        <ErrorBanner message={err} onClose={()=>setErr("")}/>
+        {loading?<Spinner label="ফসলের তালিকা লোড হচ্ছে..."/>:<>
+          <StatRow items={[[crops.length,"লিস্টিং",C.g1,C.gp],[crops.reduce((a,c)=>a+c.bids.length,0),"মোট বিড",C.orange,C.orangep],["৯৮%","নিরাপদ",C.blue,C.bluep]]}/>
+          {crops.length===0&&<div style={{textAlign:"center",color:C.muted,padding:30}}>কোনো ফসল পাওয়া যায়নি</div>}
+          {crops.map(c=>(
+            <Card key={c.id} style={{marginBottom:10}} onClick={()=>setSel(c)}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                <div style={{display:"flex",gap:10,alignItems:"center"}}>
+                  <div style={{fontSize:38,lineHeight:1}}>{c.image}</div>
+                  <div>
+                    <div style={{display:"flex",gap:5,alignItems:"center",flexWrap:"wrap"}}>
+                      <span style={{fontWeight:700,fontSize:14}}>{c.name}</span>
+                      {c.verified&&<KYCBadge verified/>}
+                    </div>
+                    <div style={{color:C.sub,fontSize:12,marginTop:2}}>👤 {c.farmer_name} · 📍 {c.location}</div>
+                    <div style={{color:C.muted,fontSize:12}}>📦 {c.qty} · গ্রেড: <b style={{color:C.g3}}>{c.grade}</b> · {c.escrow&&<EscrowTag/>}</div>
+                  </div>
+                </div>
+                <div style={{textAlign:"right"}}>
+                  <div style={{fontWeight:800,fontSize:18,color:C.g1}}>৳{c.price}</div>
+                  <div style={{color:C.muted,fontSize:11}}>/কেজি</div>
+                  <div style={{fontSize:11,color:C.muted,textDecoration:"line-through"}}>বাজার: ৳{c.market_price}</div>
+                </div>
+              </div>
+              <Divider/>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <span style={{fontSize:12,color:C.orange}}>🔥 {c.bids.length}টি বিড</span>
+                {c.insurance&&<Badge color={C.blue} bg={C.bluep}>🛡️ বীমা আছে</Badge>}
+              </div>
+            </Card>
+          ))}
+        </>}
+      </>}
+
+      {tab==="prices"&&<PriceIndex/>}
+
+      {tab==="sell"&&<SellForm onSuccess={()=>{fire("✅","সফলভাবে প্রকাশিত!","পাইকাররা শীঘ্রই বিড করবেন");loadCrops();setTab("list");}}/>}
+
+      {sel&&(
+        <Modal onClose={()=>{setSel(null);setBid("");setBidErr("");}} title={`${sel.image} ${sel.name}`}>
+          <div style={{background:C.gp,borderRadius:12,padding:12,marginBottom:14}}>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:C.sub,marginBottom:4}}>
+              <span>👤 {sel.farmer_name}</span><KYCBadge verified={sel.verified}/>
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:C.sub}}>
+              <span>📍 {sel.location}, {sel.upazila}</span><span>📦 {sel.qty}</span>
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:C.sub,marginTop:4}}>
+              <span>🗓 সংগ্রহ: {sel.harvest}</span><span>📋 গ্রেড: <b style={{color:C.g2}}>{sel.grade}</b></span>
+            </div>
+          </div>
+
+          <div style={{display:"flex",gap:10,marginBottom:14}}>
+            <div style={{flex:1,background:C.gp,borderRadius:12,padding:12,textAlign:"center"}}>
+              <div style={{fontSize:11,color:C.muted}}>চাওয়া দাম</div>
+              <div style={{fontWeight:800,fontSize:22,color:C.g1}}>৳{sel.price}</div>
+              <div style={{fontSize:11,color:C.muted}}>/কেজি</div>
+            </div>
+            <div style={{flex:1,background:"#fff8e1",borderRadius:12,padding:12,textAlign:"center"}}>
+              <div style={{fontSize:11,color:C.muted}}>স্থানীয় বাজার</div>
+              <div style={{fontWeight:800,fontSize:22,color:C.orange}}>৳{sel.market_price}</div>
+              <div style={{fontSize:11,color:C.muted}}>/কেজি</div>
+            </div>
+          </div>
+
+          <div style={{background:"#e3f2fd",borderRadius:12,padding:12,marginBottom:14,display:"flex",gap:10,alignItems:"flex-start"}}>
+            <span style={{fontSize:24}}>🔒</span>
+            <div>
+              <div style={{fontWeight:700,fontSize:13,color:C.blue}}>Escrow Payment সিস্টেম</div>
+              <div style={{fontSize:12,color:C.sub,marginTop:2}}>বিড জমার পর আপনার পেমেন্ট NADE Escrow-তে সুরক্ষিত থাকবে। ডেলিভারি নিশ্চিত হলে কৃষক টাকা পাবেন।</div>
+            </div>
+          </div>
+
+          <div style={{marginBottom:14}}>
+            <div style={{fontWeight:700,fontSize:13,marginBottom:8,color:C.text}}>🔴 লাইভ বিড ({sel.bids.length}টি)</div>
+            {sel.bids.map((b,i)=>(
+              <div key={b.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 10px",background:i===0?"#f0fff4":"#fafafa",borderRadius:10,marginBottom:6,border:i===0?`1.5px solid ${C.g4}`:"1px solid #f0f0f0"}}>
+                <div>
+                  <span style={{fontWeight:600,fontSize:13,color:C.text}}>{b.buyer}</span>
+                  <span style={{fontSize:11,color:C.muted,marginLeft:8}}>{b.created_at}</span>
+                </div>
+                <div style={{fontWeight:800,color:i===0?C.g1:C.sub}}>৳{b.amount}</div>
+              </div>
+            ))}
+          </div>
+
+          <ErrorBanner message={bidErr} onClose={()=>setBidErr("")}/>
+          <div style={{marginBottom:12}}>
+            <div style={{fontSize:13,fontWeight:600,marginBottom:6}}>আপনার বিড দিন (৳/কেজি)</div>
+            <input type="number" placeholder={`কমপক্ষে ৳${sel.price}`} value={bid} onChange={e=>setBid(e.target.value)}
+              style={{width:"100%",padding:"13px 14px",border:`2px solid ${C.g3}`,borderRadius:12,fontSize:18,outline:"none",boxSizing:"border-box",fontWeight:700}}/>
+          </div>
+          <Btn onClick={placeBid} disabled={bidLoading||!bid||isNaN(bid)||parseInt(bid)<sel.price}>
+            {bidLoading?"⏳ জমা হচ্ছে...":"🤝 বিড জমা দিন (Escrow সহ)"}
+          </Btn>
+          {!user&&<div style={{fontSize:12,color:C.muted,textAlign:"center",marginTop:8}}>বিড দিতে লগইন করা আবশ্যক</div>}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function PriceIndex(){
+  // NOTE: this reference index is static demo content. A production deployment
+  // should source these numbers from Bangladesh's DAM (Department of Agricultural
+  // Marketing) price feed or a similar official API instead of hardcoding them.
+  const PRICE_INDEX = [
+    {crop:"আম",market:90,nade:85,diff:"+৬%",icon:"🥭"},
+    {crop:"ধান",market:30,nade:32,diff:"+৭%",icon:"🌾"},
+    {crop:"আলু",market:25,nade:28,diff:"+১২%",icon:"🥔"},
+    {crop:"গম",market:40,nade:42,diff:"+৫%",icon:"🌿"},
+    {crop:"টমেটো",market:55,nade:60,diff:"+৯%",icon:"🍅"},
+    {crop:"পেঁয়াজ",market:52,nade:55,diff:"+৬%",icon:"🧅"},
+  ];
+  return(
+    <>
+      <Card style={{marginBottom:12,background:`linear-gradient(135deg,${C.g1},${C.g3})`,border:"none"}}>
+        <div style={{color:C.white,fontWeight:700,fontSize:14,marginBottom:2}}>📊 আজকের বাজার দাম সূচক</div>
+        <div style={{color:"rgba(255,255,255,0.75)",fontSize:12}}>নওগাঁ জেলা · রেফারেন্স তথ্য</div>
+      </Card>
+      {PRICE_INDEX.map((p,i)=>(
+        <Card key={i} style={{marginBottom:10}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <div>
+              <div style={{fontWeight:700,fontSize:15}}>{p.icon} {p.crop}</div>
+              <div style={{fontSize:12,color:C.muted}}>স্থানীয় বাজার: ৳{p.market}/কেজি</div>
+            </div>
+            <div style={{textAlign:"right"}}>
+              <div style={{fontWeight:800,fontSize:18,color:C.g1}}>৳{p.nade}</div>
+              <Badge color="#2d9e4f">NADE {p.diff} বেশি</Badge>
+            </div>
+          </div>
+        </Card>
+      ))}
+      <div style={{background:C.gp,borderRadius:12,padding:14}}>
+        <div style={{color:C.g1,fontWeight:600,fontSize:13}}>💡 NADE-এ বিক্রি করলে গড়ে ৩০–৫০% বেশি দাম পাওয়া যায়</div>
+      </div>
+    </>
+  );
+}
+
+function SellForm({onSuccess}){
+  const {user} = useAuth();
+  const [form,setForm]=useState({name:"",qty:"",price:"",location:"",grade:"A+",harvest:""});
+  const [err,setErr]=useState("");
+  const [loading,setLoading]=useState(false);
+  const upd=(k,v)=>setForm(f=>({...f,[k]:v}));
+
+  const submit = async ()=>{
+    if(!user){ setErr("ফসল প্রকাশ করতে লগইন করতে হবে"); return; }
+    setLoading(true); setErr("");
+    try{
+      await apiFetch("/crops",{method:"POST",body:JSON.stringify(form)});
+      onSuccess();
+    }catch(e){ setErr(e.message); }
+    setLoading(false);
+  };
+
+  return(
+    <Card>
+      <div style={{fontWeight:700,fontSize:16,color:C.g1,marginBottom:4}}>📝 আপনার ফসলের তথ্য দিন</div>
+      <div style={{color:C.muted,fontSize:12,marginBottom:16}}>তালিকাভুক্ত হলে যাচাইকৃত পাইকাররা বিড করবেন</div>
+      <ErrorBanner message={err} onClose={()=>setErr("")}/>
+      {[["ফসলের নাম","text","যেমন: আম, ধান...","name"],["পরিমাণ (কেজি)","text","যেমন: ৫০০ কেজি","qty"],["প্রত্যাশিত দাম (৳/কেজি)","number","যেমন: ৮৫","price"],["অবস্থান","text","আপনার উপজেলা","location"],["সংগ্রহের তারিখ","text","যেমন: ২০ মে ২০২৫","harvest"]].map(([l,t,ph,k])=>(
+        <div key={k} style={{marginBottom:12}}>
+          <div style={{fontSize:13,color:C.sub,fontWeight:600,marginBottom:5}}>{l}</div>
+          <input type={t} placeholder={ph} value={form[k]} onChange={e=>upd(k,e.target.value)}
+            style={{width:"100%",padding:"11px 13px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+        </div>
+      ))}
+      <div style={{marginBottom:12}}>
+        <div style={{fontSize:13,color:C.sub,fontWeight:600,marginBottom:5}}>গ্রেড</div>
+        <select value={form.grade} onChange={e=>upd("grade",e.target.value)} style={{width:"100%",padding:"11px 13px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none"}}>
+          {["A+","A","B+","B"].map(g=><option key={g}>{g}</option>)}
+        </select>
+      </div>
+      <div style={{background:C.bluep,borderRadius:10,padding:10,marginBottom:14,fontSize:12,color:C.blue}}>
+        🔒 Escrow পেমেন্ট স্বয়ংক্রিয়ভাবে সক্রিয় হবে
+      </div>
+      <Btn onClick={submit} disabled={loading||!form.name||!form.qty||!form.price}>{loading?"⏳ প্রকাশ হচ্ছে...":"✅ ফসল প্রকাশ করুন"}</Btn>
+    </Card>
+  );
+}
+
+// ── LABOUR MODULE ─────────────────────────────────────────
+function LabourModule(){
+  const {user} = useAuth();
+  const [tab,setTab]=useState("jobs");
+  const [jobs,setJobs]=useState([]);
+  const [labourers,setLabourers]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [err,setErr]=useState("");
+  const [viewApps,setViewApps]=useState(null);
+  const [toast,setToast]=useState(null);
+  const [form,setForm]=useState({title:"",type:"",needed:"",wage:"",days:"",location:"",startDate:""});
+  const [posting,setPosting]=useState(false);
+
+  const loadAll = async ()=>{
+    setLoading(true); setErr("");
+    try{
+      const [j,l] = await Promise.all([apiFetch("/labour/jobs"), apiFetch("/labour/labourers")]);
+      setJobs(j.jobs); setLabourers(l.labourers);
+    }catch(e){ setErr(e.message); }
+    setLoading(false);
+  };
+  useEffect(()=>{ loadAll(); },[]);
+
+  const fire=(icon,title,sub)=>{setToast({icon,title,sub});setTimeout(()=>setToast(null),2200);};
+  const upd=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const approved=j=>j.applicants.filter(a=>a.status==="approved").length;
+  const pending=j=>j.applicants.filter(a=>a.status==="pending").length;
+
+  const postJob = async ()=>{
+    if(!user){ setErr("বিজ্ঞাপন দিতে লগইন করতে হবে"); return; }
+    if(!form.title||!form.needed||!form.wage) return;
+    setPosting(true); setErr("");
+    try{
+      await apiFetch("/labour/jobs",{method:"POST",body:JSON.stringify(form)});
+      setForm({title:"",type:"",needed:"",wage:"",days:"",location:"",startDate:""});
+      await loadAll();
+      setTab("jobs");
+      fire("📢","বিজ্ঞাপন প্রকাশিত!","শ্রমিকরা এখন আবেদন করতে পারবেন");
+    }catch(e){ setErr(e.message); }
+    setPosting(false);
+  };
+
+  const action = async (jobId,appId,status)=>{
+    try{
+      const d = await apiFetch(`/labour/jobs/${jobId}/applicants/${appId}`,{method:"PATCH",body:JSON.stringify({status})});
+      setJobs(js=>js.map(j=>j.id===jobId?d.job:j));
+      setViewApps(d.job);
+      if(status==="approved")fire("✅","নিয়োগ দেওয়া হয়েছে!","শ্রমিককে পেমেন্ট নিশ্চিত করা হবে");
+      if(status==="rejected")fire("❌","আবেদন বাতিল","পরবর্তী প্রার্থী দেখুন");
+    }catch(e){ setErr(e.message); }
+  };
+
+  return(
+    <div className="fade-up">
+      {toast&&<Toast {...toast}/>}
+      <TabBar tabs={[["jobs","আমার পোস্ট"],["post","নতুন পোস্ট"],["find","শ্রমিক খুঁজুন"]]} active={tab} onChange={setTab}/>
+      <ErrorBanner message={err} onClose={()=>setErr("")}/>
+
+      {loading?<Spinner/>:<>
+      {tab==="jobs"&&<>
+        <StatRow items={[[jobs.length,"মোট পোস্ট",C.g1,C.gp],[jobs.reduce((a,j)=>a+pending(j),0),"আবেদন অপেক্ষায়",C.orange,C.orangep],[jobs.reduce((a,j)=>a+approved(j),0),"নিয়োগ হয়েছে",C.blue,C.bluep]]}/>
+        {jobs.length===0&&<div style={{textAlign:"center",color:C.muted,padding:30}}>কোনো পোস্ট নেই — নতুন পোস্ট দিন</div>}
+        {jobs.map(j=>{
+          const ap=approved(j),pp=pending(j),pct=Math.min(100,Math.round((ap/j.needed)*100));
+          return(
+            <Card key={j.id} style={{marginBottom:12}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}>
+                <div style={{flex:1,paddingRight:8}}>
+                  <div style={{fontWeight:700,fontSize:15}}>{j.title}</div>
+                  <div style={{color:C.sub,fontSize:12,marginTop:2}}>🔧 {j.type} · 📍 {j.location} · 📅 {j.start_date}</div>
+                  <div style={{color:C.muted,fontSize:12}}>⏳ {j.days} দিন · 💰 ৳{j.wage}/দিন · 👥 {j.needed} জন দরকার</div>
+                </div>
+                <Badge color={C.g3}>🟢 সক্রিয়</Badge>
+              </div>
+              <div style={{marginBottom:10}}>
+                <div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:C.sub,marginBottom:4}}>
+                  <span>নিয়োগ অগ্রগতি</span><b style={{color:C.g1}}>{ap}/{j.needed} জন</b>
+                </div>
+                <div style={{background:"#f0f0f0",borderRadius:8,height:10,overflow:"hidden"}}>
+                  <div style={{width:`${pct}%`,height:"100%",background:`linear-gradient(90deg,${C.g3},${C.g4})`,borderRadius:8,transition:"width .4s"}}/>
+                </div>
+              </div>
+              <button onClick={()=>setViewApps(j)} style={{width:"100%",background:pp>0?C.g1:"#e8f5e9",color:pp>0?C.white:C.g1,border:"none",borderRadius:10,padding:10,fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
+                {pp>0?`👥 ${pp}টি আবেদন রিভিউ করুন`:"📋 সব আবেদন দেখুন"}
+              </button>
+            </Card>
+          );
+        })}
+      </>}
+
+      {tab==="post"&&(
+        <Card>
+          <div style={{fontWeight:700,fontSize:16,color:C.g1,marginBottom:4}}>📢 নতুন কাজের বিজ্ঞাপন</div>
+          <div style={{color:C.muted,fontSize:12,marginBottom:14}}>বিজ্ঞাপন দিন — কাছের শ্রমিকরা নোটিফিকেশন পাবেন</div>
+          {[["বিজ্ঞাপনের শিরোনাম","text","যেমন: আম বাগানে ১০ জন দরকার","title"],["কাজের ধরন","text","যেমন: আম সংগ্রহ","type"],["কতজন লাগবে","number","যেমন: ১০","needed"],["দৈনিক মজুরি (৳)","number","যেমন: ৬০০","wage"],["কতদিন","number","যেমন: ৫","days"],["কাজের স্থান","text","আপনার উপজেলা","location"],["শুরুর তারিখ","text","যেমন: ২৫ মে","startDate"]].map(([l,t,ph,k])=>(
+            <div key={k} style={{marginBottom:10}}>
+              <div style={{fontSize:13,color:C.sub,fontWeight:600,marginBottom:4}}>{l}</div>
+              <input type={t} placeholder={ph} value={form[k]} onChange={e=>upd(k,e.target.value)}
+                style={{width:"100%",padding:"10px 12px",border:"1.5px solid #c8e6c9",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+            </div>
+          ))}
+          <div style={{background:C.gp,borderRadius:10,padding:10,marginBottom:14,fontSize:12,color:C.g1}}>
+            💡 প্রকাশের পর শ্রমিকরা আবেদন করবেন — আপনি নিজে বেছে নিয়োগ দিতে পারবেন
+          </div>
+          <Btn onClick={postJob} disabled={posting||!form.title||!form.needed||!form.wage}>{posting?"⏳ প্রকাশ হচ্ছে...":"📢 বিজ্ঞাপন প্রকাশ করুন"}</Btn>
+        </Card>
+      )}
+
+      {tab==="find"&&<>
+        <StatRow items={[[labourers.length,"শ্রমিক",C.g1,C.gp],["৪.৭","গড় রেটিং",C.gold,"#fffde7"],["৯৫%","সময়মতো",C.blue,C.bluep]]}/>
+        {labourers.map(l=>(
+          <Card key={l.id} style={{marginBottom:10}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+              <div style={{display:"flex",gap:10}}>
+                <div style={{fontSize:40,lineHeight:1}}>👨‍🌾</div>
+                <div>
+                  <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+                    <span style={{fontWeight:700,fontSize:14}}>{l.name}</span>
+                    <Badge color={l.available?C.g3:C.red} bg={l.available?C.gp:C.redp}>{l.available?"পাওয়া যাচ্ছে":"ব্যস্ত"}</Badge>
+                  </div>
+                  <div style={{color:C.sub,fontSize:12,marginTop:2}}>🔧 {l.skill} · 📍 {l.location}</div>
+                  <Stars r={l.rating}/>
+                  <div style={{color:C.muted,fontSize:12}}>✅ {l.jobs_done}টি কাজ · 🪪 NID যাচাই</div>
+                </div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontWeight:800,fontSize:16,color:C.g1}}>৳{l.wage}</div>
+                <div style={{fontSize:11,color:C.muted}}>/দিন</div>
+              </div>
+            </div>
+          </Card>
+        ))}
+      </>}
+      </>}
+
+      {viewApps&&(
+        <Modal onClose={()=>setViewApps(null)} title="👥 আবেদনকারী শ্রমিক">
+          <div style={{color:C.muted,fontSize:12,marginBottom:12}}>{viewApps.title}</div>
+          <StatRow items={[[approved(viewApps),"নিয়োগ",C.g1,C.gp],[viewApps.needed-approved(viewApps),"দরকার",C.orange,C.orangep],[pending(viewApps),"অপেক্ষায়",C.blue,C.bluep]]}/>
+          {viewApps.applicants.length===0&&<div style={{textAlign:"center",color:C.muted,padding:20}}>এখনো কেউ আবেদন করেনি</div>}
+          {viewApps.applicants.map(a=>(
+            <div key={a.id} style={{border:"1.5px solid #f0f0f0",borderRadius:14,padding:12,marginBottom:10}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div style={{display:"flex",gap:10,alignItems:"center"}}>
+                  <div style={{fontSize:32}}>👨‍🌾</div>
+                  <div>
+                    <div style={{fontWeight:700,fontSize:14}}>{a.name}</div>
+                    <Stars r={a.rating}/>
+                    <div style={{fontSize:12,color:C.muted}}>✅ {a.jobs_done}টি কাজ · 💰 ৳{a.wage}/দিন</div>
+                  </div>
+                </div>
+                {a.status==="approved"&&<Badge color={C.g1} bg={C.gp}>✓ নিয়োগ</Badge>}
+                {a.status==="rejected"&&<Badge color={C.red} bg={C.redp}>✕ বাতিল</Badge>}
+              </div>
+              {a.status==="pending"&&<div style={{marginTop:10,display:"flex",gap:8}}>
+                <button onClick={()=>action(viewApps.id,a.id,"approved")} style={{flex:2,background:C.g1,color:C.white,border:"none",borderRadius:10,padding:9,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>✅ নিয়োগ দিন</button>
+                <button onClick={()=>action(viewApps.id,a.id,"rejected")} style={{flex:1,background:C.redp,color:C.red,border:"none",borderRadius:10,padding:9,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>✕ বাতিল</button>
+              </div>}
+            </div>
+          ))}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ── TRANSPORT MODULE ──────────────────────────────────────
+function TransportModule(){
+  const {user} = useAuth();
+  const [transports,setTransports]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [err,setErr]=useState("");
+  const [sel,setSel]=useState(null);
+  const [form,setForm]=useState({qty:"",destination:"",product:""});
+  const [booking,setBooking]=useState(false);
+  const [toast,setToast]=useState(null);
+
+  useEffect(()=>{
+    (async()=>{
+      setLoading(true);
+      try{ setTransports((await apiFetch("/transport")).transports); }
+      catch(e){ setErr(e.message); }
+      setLoading(false);
+    })();
+  },[]);
+
+  const book = async ()=>{
+    if(!user){ setErr("বুকিং করতে লগইন করতে হবে"); return; }
+    setBooking(true); setErr("");
+    try{
+      await apiFetch(`/transport/${sel.id}/book`,{method:"POST",body:JSON.stringify(form)});
+      setToast({icon:"🚛",title:"পরিবহন বুক হয়েছে!",sub:"পরিবহনকারী শীঘ্রই যোগাযোগ করবেন"});
+      setTimeout(()=>{setToast(null);setSel(null);setForm({qty:"",destination:"",product:""});},2200);
+    }catch(e){ setErr(e.message); }
+    setBooking(false);
+  };
+
+  return(
+    <div className="fade-up">
+      {toast&&<Toast {...toast}/>}
+      <div style={{background:`linear-gradient(135deg,${C.blue},${C.blue2})`,borderRadius:14,padding:14,marginBottom:14,color:C.white}}>
+        <div style={{fontWeight:700,fontSize:15,marginBottom:4}}>🚛 পরিবহন বিডিং সিস্টেম</div>
+        <div style={{fontSize:13,opacity:.9}}>ফসল বিক্রির পর সেরা পরিবহন বেছে নিন</div>
+      </div>
+      <ErrorBanner message={err} onClose={()=>setErr("")}/>
+      {loading?<Spinner/>:<>
+        <StatRow items={[[transports.length,"পরিবহন",C.blue,C.bluep],["GPS","ট্র্যাকিং",C.g1,C.gp],["বীমা","সুবিধা",C.orange,C.orangep]]}/>
+        {transports.map(t=>(
+          <Card key={t.id} style={{marginBottom:10}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+              <div style={{display:"flex",gap:10}}>
+                <div style={{fontSize:38,lineHeight:1}}>🚛</div>
+                <div>
+                  <div style={{display:"flex",gap:5,flexWrap:"wrap",alignItems:"center"}}>
+                    <span style={{fontWeight:700,fontSize:14}}>{t.carrier}</span>
+                    {t.cold_chain&&<Badge color={C.blue} bg={C.bluep}>❄️ কোল্ড চেইন</Badge>}
+                    {t.gps&&<Badge color={C.g1} bg={C.gp}>📍 GPS</Badge>}
+                  </div>
+                  <div style={{color:C.sub,fontSize:12,marginTop:2}}>🚗 {t.type} · 📍 {t.location}</div>
+                  <Stars r={t.rating}/>
+                  <div style={{color:C.muted,fontSize:12}}>✅ {t.trips}টি ট্রিপ · ⏰ ETA: {t.eta}</div>
+                </div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontWeight:800,fontSize:16,color:C.blue}}>৳{t.rate.toLocaleString()}</div>
+                <div style={{fontSize:11,color:C.muted}}>/ট্রিপ</div>
+              </div>
+            </div>
+            <Divider/>
+            <button onClick={()=>setSel(t)} style={{width:"100%",background:C.blue,color:C.white,border:"none",borderRadius:20,padding:"7px",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>📞 বুক করুন</button>
+          </Card>
+        ))}
+      </>}
+
+      {sel&&(
+        <Modal onClose={()=>setSel(null)} title={`🚛 ${sel.carrier}`}>
+          <div style={{background:C.bluep,borderRadius:12,padding:12,marginBottom:14}}>
+            <div style={{fontSize:13,color:C.blue}}>🚗 {sel.type} · ⏰ ETA: {sel.eta}</div>
+            <div style={{fontSize:13,color:C.blue,marginTop:4}}>💰 ভাড়া: <b>৳{sel.rate.toLocaleString()}/ট্রিপ</b></div>
+          </div>
+          <ErrorBanner message={err} onClose={()=>setErr("")}/>
+          {[["মালের পরিমাণ (কেজি)","qty","কতটুকু মাল?"],["গন্তব্য","destination","কোথায় পৌঁছাতে হবে?"],["পণ্যের ধরন","product","যেমন: আম, ধান..."]].map(([l,k,ph])=>(
+            <div key={k} style={{marginBottom:12}}>
+              <div style={{fontSize:13,fontWeight:600,marginBottom:5}}>{l}</div>
+              <input value={form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} placeholder={ph} style={{width:"100%",padding:"11px 13px",border:"1.5px solid #bbdefb",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+            </div>
+          ))}
+          <button onClick={book} disabled={booking} style={{width:"100%",background:booking?"#ddd":`linear-gradient(135deg,${C.blue},${C.blue2})`,color:C.white,border:"none",borderRadius:13,padding:13,fontSize:15,fontWeight:700,fontFamily:"inherit",cursor:"pointer"}}>
+            {booking?"⏳ বুক হচ্ছে...":"🚛 পরিবহন নিশ্চিত করুন"}
+          </button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ── DEALER MODULE ─────────────────────────────────────────
+function DealerModule(){
+  const {user} = useAuth();
+  const [dealers,setDealers]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [err,setErr]=useState("");
+  const [sel,setSel]=useState(null);
+  const [form,setForm]=useState({productName:"",qty:"",batchNo:""});
+  const [ordering,setOrdering]=useState(false);
+  const [toast,setToast]=useState(null);
+
+  useEffect(()=>{
+    (async()=>{
+      setLoading(true);
+      try{ setDealers((await apiFetch("/dealers")).dealers); }
+      catch(e){ setErr(e.message); }
+      setLoading(false);
+    })();
+  },[]);
+
+  const order = async ()=>{
+    if(!user){ setErr("অর্ডার দিতে লগইন করতে হবে"); return; }
+    if(!form.productName) return;
+    setOrdering(true); setErr("");
+    try{
+      await apiFetch(`/dealers/${sel.id}/orders`,{method:"POST",body:JSON.stringify(form)});
+      setToast({icon:"🛒",title:"অর্ডার দেওয়া হয়েছে!",sub:"ডিলার শীঘ্রই যোগাযোগ করবেন"});
+      setTimeout(()=>{setToast(null);setSel(null);setForm({productName:"",qty:"",batchNo:""});},2200);
+    }catch(e){ setErr(e.message); }
+    setOrdering(false);
+  };
+
+  return(
+    <div className="fade-up">
+      {toast&&<Toast {...toast} color={C.brown}/>}
+      <div style={{background:`linear-gradient(135deg,${C.brown},${C.brown2})`,borderRadius:14,padding:14,marginBottom:14,color:C.white}}>
+        <div style={{fontWeight:700,fontSize:15,marginBottom:4}}>🌱 কৃষি ডিলার হাব</div>
+        <div style={{fontSize:13,opacity:.9}}>সরকার লাইসেন্সপ্রাপ্ত ডিলার</div>
+      </div>
+      <ErrorBanner message={err} onClose={()=>setErr("")}/>
+      {loading?<Spinner/>:<>
+        <StatRow items={[[dealers.length,"ডিলার",C.brown,C.brownp],["BAIS","যাচাই",C.g1,C.gp],["১৫%","পর্যন্ত ছাড়",C.orange,C.orangep]]}/>
+        {dealers.map(d=>(
+          <Card key={d.id} style={{marginBottom:10}}>
+            <div style={{display:"flex",gap:10}}>
+              <div style={{fontSize:40,lineHeight:1}}>🌱</div>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+                  <span style={{fontWeight:700,fontSize:14}}>{d.name}</span>
+                  {d.verified?<Badge color={C.blue} bg={C.bluep}>✓ BAIS লাইসেন্স</Badge>:<Badge color={C.orange} bg={C.orangep}>⏳ আবেদনাধীন</Badge>}
+                </div>
+                <div style={{color:C.sub,fontSize:12,marginTop:2}}>🏷️ {d.type} · 📍 {d.location}</div>
+                <Stars r={d.rating}/>
+                <div style={{color:C.muted,fontSize:12}}>📦 {d.products}টি পণ্য · 💚 ছাড়: {d.discount}</div>
+              </div>
+            </div>
+            <Divider/>
+            <button onClick={()=>setSel(d)} style={{background:C.brown,color:C.white,border:"none",borderRadius:20,padding:"7px 20px",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>পণ্য দেখুন ও অর্ডার করুন</button>
+          </Card>
+        ))}
+      </>}
+
+      {sel&&(
+        <Modal onClose={()=>setSel(null)} title={`🌱 ${sel.name}`}>
+          <div style={{background:C.brownp,borderRadius:12,padding:12,marginBottom:14}}>
+            <div style={{fontSize:13,color:C.brown}}>🏷️ {sel.type} · 📦 {sel.products}টি পণ্য</div>
+            <div style={{fontSize:13,color:C.brown,marginTop:4}}>💚 বিশেষ ছাড়: <b>{sel.discount}</b></div>
+          </div>
+          <ErrorBanner message={err} onClose={()=>setErr("")}/>
+          {[["পণ্যের নাম","productName","কোন পণ্য লাগবে?"],["পরিমাণ","qty","কতটুকু?"],["ব্যাচ নম্বর (ঐচ্ছিক)","batchNo","পণ্যের ব্যাচ কোড"]].map(([l,k,ph])=>(
+            <div key={k} style={{marginBottom:12}}>
+              <div style={{fontSize:13,fontWeight:600,marginBottom:5}}>{l}</div>
+              <input value={form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} placeholder={ph} style={{width:"100%",padding:"11px 13px",border:"1.5px solid #d7ccc8",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+            </div>
+          ))}
+          <button onClick={order} disabled={ordering||!form.productName} style={{width:"100%",background:ordering?"#ddd":`linear-gradient(135deg,${C.brown},${C.brown2})`,color:C.white,border:"none",borderRadius:13,padding:13,fontSize:15,fontWeight:700,fontFamily:"inherit",cursor:"pointer"}}>
+            {ordering?"⏳ অর্ডার হচ্ছে...":"🛒 অর্ডার দিন"}
+          </button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ── FINANCE MODULE ────────────────────────────────────────
+function FinanceModule(){
+  const {user} = useAuth();
+  const [tab,setTab]=useState("loan");
+  const [loans,setLoans]=useState([]);
+  const [wallet,setWallet]=useState(null);
+  const [txs,setTxs]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [err,setErr]=useState("");
+  const [sel,setSel]=useState(null);
+  const [applyForm,setApplyForm]=useState({applicantName:"",nid:"",requestedAmount:"",landSize:"",phone:""});
+  const [applying,setApplying]=useState(false);
+  const [toast,setToast]=useState(null);
+
+  const load = async ()=>{
+    setLoading(true); setErr("");
+    try{
+      const loansD = await apiFetch("/finance/loans");
+      setLoans(loansD.loans);
+      if(user){
+        const [w,t] = await Promise.all([apiFetch("/finance/wallet"), apiFetch("/finance/transactions")]);
+        setWallet(w); setTxs(t.transactions);
+      }
+    }catch(e){ setErr(e.message); }
+    setLoading(false);
+  };
+  useEffect(()=>{ load(); },[user]);
+
+  const score = wallet ? wallet.credit_score : 0;
+  const scoreColor = score>=700?C.g1:score>=600?C.orange:C.red;
+
+  const applyLoan = async ()=>{
+    if(!user){ setErr("আবেদন করতে লগইন করতে হবে"); return; }
+    setApplying(true); setErr("");
+    try{
+      await apiFetch(`/finance/loans/${sel.id}/apply`,{method:"POST",body:JSON.stringify(applyForm)});
+      setToast({icon:"💰",title:"আবেদন জমা হয়েছে!",sub:"৪৮ ঘণ্টার মধ্যে যোগাযোগ করা হবে"});
+      setTimeout(()=>{setToast(null);setSel(null);},2200);
+    }catch(e){ setErr(e.message); }
+    setApplying(false);
+  };
+
+  return(
+    <div className="fade-up">
+      {toast&&<Toast {...toast} color={C.blue}/>}
+      <TabBar tabs={[["loan","ঋণ ও বীমা"],["wallet","আমার ওয়ালেট"],["history","লেনদেন"]]} active={tab} onChange={setTab} color={C.blue}/>
+      <ErrorBanner message={err} onClose={()=>setErr("")}/>
+
+      {!user&&<div style={{background:C.bluep,borderRadius:12,padding:14,marginBottom:14,fontSize:13,color:C.blue,textAlign:"center"}}>
+        ওয়ালেট ও লেনদেন দেখতে লগইন করুন
+      </div>}
+
+      {loading?<Spinner/>:<>
+      {tab==="loan"&&<>
+        {wallet&&<Card style={{marginBottom:14}}>
+          <div style={{fontWeight:700,fontSize:14,color:C.blue,marginBottom:12}}>📊 আপনার ক্রেডিট স্কোর</div>
+          <div style={{display:"flex",alignItems:"center",gap:14}}>
+            <div style={{width:72,height:72,borderRadius:"50%",background:`linear-gradient(135deg,${scoreColor},#42a5f5)`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+              <span style={{color:C.white,fontWeight:800,fontSize:18}}>{score}</span>
+            </div>
+            <div style={{flex:1}}>
+              <div style={{fontWeight:700,color:scoreColor,fontSize:14}}>{score>=700?"ভালো স্কোর ✓":score>=600?"মাঝারি স্কোর":"কম স্কোর"}</div>
+              <div style={{color:C.muted,fontSize:12}}>NADE লেনদেন ইতিহাসের ভিত্তিতে</div>
+              <div style={{background:"#e0e0e0",borderRadius:8,height:8,marginTop:8,overflow:"hidden"}}>
+                <div style={{width:`${(score/850)*100}%`,height:"100%",background:`linear-gradient(90deg,${scoreColor},#42a5f5)`,borderRadius:8}}/>
+              </div>
+            </div>
+          </div>
+        </Card>}
+
+        <div style={{fontWeight:700,fontSize:14,color:C.text,marginBottom:10}}>💳 উপলব্ধ অর্থায়ন পণ্য</div>
+        {loans.map(p=>(
+          <Card key={p.id} style={{marginBottom:10}}>
+            <div style={{fontWeight:700,fontSize:14}}>{p.name}</div>
+            <div style={{color:C.sub,fontSize:12,marginTop:2}}>🏦 {p.provider}</div>
+            <div style={{color:C.muted,fontSize:12}}>💰 {p.amount_label} · 📅 সুদ: {p.rate_label} · মেয়াদ: {p.tenure_label}</div>
+            <div style={{color:C.muted,fontSize:12}}>💸 বিতরণ: {p.disburse_method} · ন্যূনতম স্কোর: {p.min_score||"N/A"}</div>
+            <Divider/>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              {(!wallet||score>=p.min_score)
+                ?<button onClick={()=>setSel(p)} style={{background:C.blue,color:C.white,border:"none",borderRadius:20,padding:"7px 20px",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>আবেদন করুন</button>
+                :<span style={{fontSize:12,color:C.red}}>স্কোর কম — আরও লেনদেন করুন</span>}
+            </div>
+          </Card>
+        ))}
+      </>}
+
+      {tab==="wallet"&&wallet&&<>
+        <div style={{background:`linear-gradient(135deg,${C.blue},${C.blue2})`,borderRadius:16,padding:18,marginBottom:14,color:C.white}}>
+          <div style={{fontSize:12,opacity:.8,marginBottom:4}}>NADE Wallet ব্যালেন্স</div>
+          <div style={{fontWeight:800,fontSize:28,marginBottom:2}}>৳{wallet.wallet.balance.toLocaleString()}</div>
+          <div style={{fontSize:12,opacity:.8}}>Escrow-এ সংরক্ষিত: ৳{wallet.wallet.escrow_held.toLocaleString()}</div>
+        </div>
+        <Card>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <div>
+              <div style={{fontWeight:700,fontSize:14}}>🪪 KYC যাচাই স্ট্যাটাস</div>
+              <div style={{color:C.muted,fontSize:12,marginTop:2}}>NID যাচাই প্রক্রিয়া</div>
+            </div>
+            <KYCBadge verified={wallet.kyc_status==="verified"}/>
+          </div>
+        </Card>
+      </>}
+
+      {tab==="history"&&<>
+        {txs.length===0&&<div style={{textAlign:"center",color:C.muted,padding:30}}>কোনো লেনদেন নেই</div>}
+        {txs.map(tx=>(
+          <Card key={tx.id} style={{marginBottom:8}}>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <div style={{width:42,height:42,borderRadius:12,background:tx.type==="credit"?C.gp:C.redp,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0}}>
+                {tx.type==="credit"?"↓":"↑"}
+              </div>
+              <div style={{flex:1}}>
+                <div style={{fontWeight:600,fontSize:13,color:C.text}}>{tx.label}</div>
+                <div style={{fontSize:12,color:C.muted}}>{tx.created_at} · {tx.method}</div>
+                <div style={{fontSize:11,color:C.faint}}>Ref: {tx.ref}</div>
+              </div>
+              <div style={{fontWeight:800,fontSize:15,color:tx.type==="credit"?C.g1:C.red}}>
+                {tx.type==="credit"?"+":"−"}৳{tx.amount.toLocaleString()}
+              </div>
+            </div>
+          </Card>
+        ))}
+      </>}
+      </>}
+
+      {sel&&(
+        <Modal onClose={()=>setSel(null)} title={`${sel.name} আবেদন`}>
+          <div style={{background:C.bluep,borderRadius:12,padding:12,marginBottom:14}}>
+            <div style={{fontSize:13,color:C.blue}}>🏦 {sel.provider} · 💰 {sel.amount_label}</div>
+          </div>
+          <ErrorBanner message={err} onClose={()=>setErr("")}/>
+          {[["আপনার নাম","applicantName","পুরো নাম"],["NID নম্বর","nid","জাতীয় পরিচয়পত্র নম্বর"],["প্রয়োজনীয় পরিমাণ (৳)","requestedAmount","কত টাকা লাগবে?"],["জমির পরিমাণ (বিঘা)","landSize","আপনার জমির পরিমাণ"],["মোবাইল নম্বর","phone","বিকাশ/নগদ নম্বর"]].map(([l,k,ph])=>(
+            <div key={k} style={{marginBottom:12}}>
+              <div style={{fontSize:13,fontWeight:600,marginBottom:5}}>{l}</div>
+              <input value={applyForm[k]} onChange={e=>setApplyForm(f=>({...f,[k]:e.target.value}))} placeholder={ph} style={{width:"100%",padding:"11px 13px",border:"1.5px solid #bbdefb",borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+            </div>
+          ))}
+          <button onClick={applyLoan} disabled={applying} style={{width:"100%",background:applying?"#ddd":`linear-gradient(135deg,${C.blue},${C.blue2})`,color:C.white,border:"none",borderRadius:13,padding:13,fontSize:15,fontWeight:700,fontFamily:"inherit",cursor:"pointer"}}>
+            {applying?"⏳ জমা হচ্ছে...":"📋 আবেদন জমা দিন"}
+          </button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ── WEATHER MODULE ────────────────────────────────────────
+// NOTE: forecast numbers below are static demo content. A production build
+// should replace WEATHER_DAYS/ALERTS with a real feed (e.g. BMD or OpenWeather API).
+// The AI advice button, however, is wired to the real backend AI proxy.
+function WeatherModule(){
+  const [tab,setTab]=useState("today");
+  const [advice,setAdvice]=useState(null);
+  const [advLoading,setAdvLoading]=useState(false);
+  const [advErr,setAdvErr]=useState("");
+
+  const WEATHER_DAYS=[
+    {day:"আজ",icon:"⛅",temp:34,low:24,humidity:72,wind:12,rain:20,condition:"আংশিক মেঘলা"},
+    {day:"কাল",icon:"🌧️",temp:29,low:22,humidity:88,wind:18,rain:85,condition:"বৃষ্টির সম্ভাবনা"},
+    {day:"শুক্র",icon:"⛈️",temp:27,low:21,humidity:92,wind:25,rain:95,condition:"ভারী বৃষ্টি"},
+    {day:"শনি",icon:"🌤️",temp:32,low:23,humidity:65,wind:10,rain:10,condition:"মেঘ কম"},
+    {day:"রবি",icon:"☀️",temp:36,low:25,humidity:55,wind:8,rain:5,condition:"রৌদ্রোজ্জ্বল"},
+    {day:"সোম",icon:"⛅",temp:33,low:24,humidity:60,wind:11,rain:15,condition:"আংশিক মেঘলা"},
+    {day:"মঙ্গল",icon:"🌧️",temp:28,low:22,humidity:85,wind:20,rain:75,condition:"বৃষ্টি"},
+  ];
+  const ALERTS=[
+    {icon:"⚠️",title:"বৃষ্টির সতর্কতা",detail:"আগামীকাল ও শুক্রবার ভারী বৃষ্টির আশঙ্কা — ধান কাটা এড়িয়ে চলুন",color:"#e65100",bg:"#fff3e0"},
+    {icon:"🌡️",title:"তাপপ্রবাহ সতর্কতা",detail:"আজ তাপমাত্রা ৩৪°C+ — বিকেলে মাঠের কাজ কমান",color:"#c62828",bg:"#ffebee"},
+  ];
+  const FARM_TIPS=[
+    {icon:"🥭",crop:"আম",tip:"বৃষ্টির আগে পাকা আম সংগ্রহ করে নিন — আর্দ্রতায় পচন বাড়ে"},
+    {icon:"🌾",crop:"ধান",tip:"মাঠে পানি জমলে নিষ্কাশনের ব্যবস্থা করুন — শিকড় পচা রোধে"},
+    {icon:"🥔",crop:"আলু",tip:"আজ সেচ দেওয়া উচিত — আগামীকাল বৃষ্টির পর কয়েকদিন বিরতি নিন"},
+  ];
+
+  const getAIWeatherAdvice = async () => {
+    setAdvLoading(true); setAdvErr("");
+    try{
+      const d = await apiFetch("/ai/weather-advice",{method:"POST",body:JSON.stringify({
+        weatherSummary:"আজকের আবহাওয়া: তাপমাত্রা ৩৪°C, আর্দ্রতা ৭২%, আগামীকাল ৮৫% বৃষ্টির সম্ভাবনা, শুক্রবার ভারী বৃষ্টি। নওগাঁ জেলার কৃষকদের জন্য আজকের সবচেয়ে গুরুত্বপূর্ণ কৃষি পরামর্শ দিন।"
+      })});
+      setAdvice(d.advice);
+    }catch(e){ setAdvErr(e.message); }
+    setAdvLoading(false);
+  };
+
+  const today=WEATHER_DAYS[0];
+  return(
+    <div className="fade-up">
+      <TabBar tabs={[["today","আজকের আবহাওয়া"],["forecast","৭ দিনের পূর্বাভাস"],["tips","কৃষি পরামর্শ"]]} active={tab} onChange={setTab} color={C.blue}/>
+
+      {tab==="today"&&<>
+        <div style={{background:"linear-gradient(135deg,#1565c0,#0288d1,#26c6da)",borderRadius:18,padding:20,marginBottom:14,color:"#fff",position:"relative",overflow:"hidden"}}>
+          <div style={{position:"absolute",right:-10,top:-10,fontSize:100,opacity:.12}}>☁️</div>
+          <div style={{fontSize:12,opacity:.8,marginBottom:4}}>📍 নওগাঁ সদর</div>
+          <div style={{display:"flex",alignItems:"center",gap:16,marginBottom:14}}>
+            <div style={{fontSize:64,lineHeight:1}}>{today.icon}</div>
+            <div>
+              <div style={{fontWeight:800,fontSize:48,lineHeight:1}}>{today.temp}°</div>
+              <div style={{fontSize:13,opacity:.85}}>{today.condition}</div>
+              <div style={{fontSize:12,opacity:.7}}>সর্বনিম্ন {today.low}°C</div>
+            </div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+            {[["💧",today.humidity+"%","আর্দ্রতা"],["💨",today.wind+" km/h","বাতাস"],["🌧️",today.rain+"%","বৃষ্টি"]].map(([ic,v,l])=>(
+              <div key={l} style={{background:"rgba(255,255,255,0.15)",borderRadius:10,padding:"8px 6px",textAlign:"center"}}>
+                <div style={{fontSize:18}}>{ic}</div>
+                <div style={{fontWeight:700,fontSize:14}}>{v}</div>
+                <div style={{fontSize:10,opacity:.8}}>{l}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {ALERTS.map((a,i)=>(
+          <div key={i} style={{background:a.bg,border:`1.5px solid ${a.color}33`,borderRadius:12,padding:"12px 14px",marginBottom:10,display:"flex",gap:10,alignItems:"flex-start"}}>
+            <span style={{fontSize:22,flexShrink:0}}>{a.icon}</span>
+            <div>
+              <div style={{fontWeight:700,fontSize:13,color:a.color}}>{a.title}</div>
+              <div style={{fontSize:12,color:C.sub,marginTop:2,lineHeight:1.5}}>{a.detail}</div>
+            </div>
+          </div>
+        ))}
+
+        <div style={{background:`linear-gradient(135deg,${C.g1},${C.g3})`,borderRadius:14,padding:14,marginBottom:14}}>
+          <div style={{color:"#fff",fontWeight:700,fontSize:14,marginBottom:4}}>🤖 AI আবহাওয়া পরামর্শ নিন</div>
+          <div style={{color:"rgba(255,255,255,0.8)",fontSize:12,marginBottom:12}}>Claude AI আপনার এলাকার আবহাওয়া বিশ্লেষণ করে কৃষি পরামর্শ দেবে</div>
+          {advErr&&<div style={{background:"rgba(255,255,255,0.2)",borderRadius:10,padding:10,marginBottom:10,color:"#fff",fontSize:12}}>⚠️ {advErr}</div>}
+          {advice?(
+            <div style={{background:"rgba(255,255,255,0.15)",borderRadius:10,padding:12}}>
+              <div style={{color:"#fff",fontSize:13,lineHeight:1.8,whiteSpace:"pre-wrap"}}>{advice}</div>
+            </div>
+          ):(
+            <button onClick={getAIWeatherAdvice} disabled={advLoading} style={{width:"100%",background:"rgba(255,255,255,0.9)",color:C.g1,border:"none",borderRadius:10,padding:11,fontSize:14,fontWeight:700,cursor:advLoading?"wait":"pointer",fontFamily:"inherit"}}>
+              {advLoading?"⏳ বিশ্লেষণ হচ্ছে...":"🤖 AI পরামর্শ নিন (বিনামূল্যে)"}
+            </button>
+          )}
+        </div>
+      </>}
+
+      {tab==="forecast"&&<>
+        <div style={{background:`linear-gradient(135deg,${C.blue},#0288d1)`,borderRadius:14,padding:14,marginBottom:14,color:"#fff"}}>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:2}}>📅 ৭ দিনের পূর্বাভাস</div>
+          <div style={{fontSize:12,opacity:.85}}>রেফারেন্স তথ্য · নওগাঁ স্টেশন</div>
+        </div>
+        {WEATHER_DAYS.map((d,i)=>(
+          <div key={i} style={{background:C.white,borderRadius:12,padding:"12px 14px",marginBottom:8,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",border:"1.5px solid #e3f2fd",display:"flex",alignItems:"center",gap:10}}>
+            <div style={{width:40,fontWeight:700,fontSize:13,color:i===0?C.blue:C.text}}>{d.day}</div>
+            <div style={{fontSize:28,flexShrink:0}}>{d.icon}</div>
+            <div style={{flex:1}}>
+              <div style={{fontSize:12,color:C.sub}}>{d.condition}</div>
+              <div style={{fontSize:11,color:C.muted}}>💧 {d.humidity}% · 🌧️ {d.rain}%</div>
+            </div>
+            <div style={{textAlign:"right"}}>
+              <div style={{fontWeight:800,fontSize:16,color:d.rain>60?C.blue:C.orange}}>{d.temp}°</div>
+              <div style={{fontSize:11,color:C.muted}}>{d.low}°</div>
+            </div>
+          </div>
+        ))}
+      </>}
+
+      {tab==="tips"&&<>
+        <StatRow items={[["৩৪°","তাপমাত্রা",C.red,C.redp],["৭২%","আর্দ্রতা",C.blue,C.bluep],["৮৫%","কাল বৃষ্টি",C.orange,C.orangep]]}/>
+        <div style={{fontWeight:700,fontSize:14,color:C.text,marginBottom:10}}>🌾 ফসলভিত্তিক আজকের পরামর্শ</div>
+        {FARM_TIPS.map((t,i)=>(
+          <div key={i} style={{background:C.white,borderRadius:14,padding:14,marginBottom:10,boxShadow:"0 2px 10px rgba(0,0,0,0.07)",border:"1.5px solid #e8f5e9"}}>
+            <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
+              <div style={{fontSize:32,flexShrink:0}}>{t.icon}</div>
+              <div>
+                <div style={{fontWeight:700,fontSize:14,color:C.g1,marginBottom:4}}>{t.crop}</div>
+                <div style={{fontSize:13,color:C.sub,lineHeight:1.6}}>{t.tip}</div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </>}
+    </div>
+  );
+}
+
+// ── AI ADVISORY MODULE ────────────────────────────────────
+function AdvisoryModule(){
+  const [tab,setTab]=useState("chat");
+  const [messages,setMessages]=useState([
+    {role:"assistant",content:"আস্সালামুআলাইকুম! আমি NADE-এর কৃষি AI সহকারী। আমাকে যেকোনো কৃষি সমস্যা, ফসল ব্যবস্থাপনা, বা বাজার পরিকল্পনা নিয়ে জিজ্ঞেস করতে পারেন। 🌾"}
+  ]);
+  const [input,setInput]=useState("");
+  const [loading,setLoading]=useState(false);
+  const [chatErr,setChatErr]=useState("");
+  const [calcCrop,setCalcCrop]=useState("আম");
+  const [calcQty,setCalcQty]=useState("");
+  const [calcResult,setCalcResult]=useState(null);
+  const [calcLoading,setCalcLoading]=useState(false);
+  const [calcErr,setCalcErr]=useState("");
+  const msgRef=useRef(null);
+
+  useEffect(()=>{if(msgRef.current)msgRef.current.scrollTop=msgRef.current.scrollHeight;},[messages]);
+
+  const QUICK_Q=[
+    "আমার আমে কালো দাগ পড়েছে — কী করব?",
+    "এই মৌসুমে কোন ফসল সবচেয়ে লাভজনক?",
+    "জৈব সার তৈরি কীভাবে করব?",
+    "ধান চাষে কতটুকু পানি দরকার?",
+  ];
+
+  const sendMsg = async (text) => {
+    const userMsg = text || input.trim();
+    if(!userMsg) return;
+    setInput(""); setChatErr("");
+    const history = [...messages, {role:"user",content:userMsg}];
+    setMessages(history);
+    setLoading(true);
+    try{
+      const d = await apiFetch("/ai/chat",{method:"POST",body:JSON.stringify({messages:history})});
+      setMessages(p=>[...p,{role:"assistant",content:d.reply}]);
+    }catch(e){ setChatErr(e.message); }
+    setLoading(false);
+  };
+
+  const calcProfit = async () => {
+    if(!calcQty) return;
+    setCalcLoading(true); setCalcErr("");
+    const priceMap={"আম":85,"ধান":32,"আলু":28,"গম":42,"টমেটো":60,"পেঁয়াজ":55};
+    const price = priceMap[calcCrop]||50;
+    try{
+      const d = await apiFetch("/ai/profit-calc",{method:"POST",body:JSON.stringify({crop:calcCrop, qty:Number(calcQty), price})});
+      setCalcResult({...d, crop:calcCrop, qty:Number(calcQty), price});
+    }catch(e){ setCalcErr(e.message); }
+    setCalcLoading(false);
+  };
+
+  return(
+    <div className="fade-up">
+      <TabBar tabs={[["chat","AI চ্যাট"],["calc","লাভ হিসাব"]]} active={tab} onChange={setTab} color={C.purple}/>
+
+      {tab==="chat"&&<>
+        <div style={{background:`linear-gradient(135deg,${C.purple},#9c27b0)`,borderRadius:14,padding:14,marginBottom:14,color:"#fff"}}>
+          <div style={{fontWeight:700,fontSize:15,marginBottom:2}}>🤖 NADE কৃষি AI সহকারী</div>
+          <div style={{fontSize:12,opacity:.85}}>Claude AI দ্বারা পরিচালিত · বাংলায় কথা বলুন</div>
+        </div>
+
+        <div style={{marginBottom:12,overflowX:"auto",whiteSpace:"nowrap",paddingBottom:4}}>
+          {QUICK_Q.map((q,i)=>(
+            <button key={i} onClick={()=>sendMsg(q)} style={{display:"inline-block",marginRight:8,background:C.purplep,color:C.purple,border:`1px solid ${C.purple}33`,borderRadius:20,padding:"6px 12px",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>
+              {q.length>20?q.slice(0,20)+"...":q}
+            </button>
+          ))}
+        </div>
+
+        <ErrorBanner message={chatErr} onClose={()=>setChatErr("")}/>
+
+        <div ref={msgRef} style={{background:C.white,borderRadius:16,padding:14,marginBottom:12,minHeight:260,maxHeight:360,overflowY:"auto",boxShadow:"0 2px 12px rgba(0,0,0,0.07)",border:"1.5px solid #e8f5e9"}}>
+          {messages.map((m,i)=>(
+            <div key={i} style={{marginBottom:12,display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start"}}>
+              <div style={{maxWidth:"82%",background:m.role==="user"?`linear-gradient(135deg,${C.g1},${C.g3})`:"#f5f5f5",color:m.role==="user"?"#fff":C.text,borderRadius:m.role==="user"?"16px 16px 4px 16px":"16px 16px 16px 4px",padding:"10px 13px",fontSize:13,lineHeight:1.6}}>
+                {m.role==="assistant"&&<div style={{fontSize:10,color:C.purple,fontWeight:700,marginBottom:4}}>🤖 NADE AI</div>}
+                {m.content}
+              </div>
+            </div>
+          ))}
+          {loading&&(
+            <div style={{display:"flex",gap:6,alignItems:"center",padding:"8px 12px"}}>
+              {[0,1,2].map(i=><div key={i} style={{width:8,height:8,background:C.purple,borderRadius:"50%",animation:`pulse 1s ${i*0.2}s infinite`}}/>)}
+              <span style={{fontSize:11,color:C.muted}}>AI ভাবছে...</span>
+            </div>
+          )}
+        </div>
+
+        <div style={{display:"flex",gap:8}}>
+          <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&!loading&&sendMsg()} placeholder="আপনার প্রশ্ন লিখুন..." style={{flex:1,padding:"12px 14px",border:`2px solid ${C.purple}44`,borderRadius:12,fontSize:14,outline:"none"}} disabled={loading}/>
+          <button onClick={()=>sendMsg()} disabled={loading||!input.trim()} style={{background:loading?"#ddd":`linear-gradient(135deg,${C.purple},#9c27b0)`,color:"#fff",border:"none",borderRadius:12,padding:"12px 16px",fontSize:18,cursor:loading?"wait":"pointer"}}>{loading?"⏳":"➤"}</button>
+        </div>
+      </>}
+
+      {tab==="calc"&&<>
+        <Card style={{marginBottom:14}}>
+          <div style={{fontWeight:700,fontSize:15,color:C.purple,marginBottom:14}}>💰 AI লাভ-ক্ষতি হিসাব</div>
+          <ErrorBanner message={calcErr} onClose={()=>setCalcErr("")}/>
+          <div style={{marginBottom:12}}>
+            <div style={{fontSize:13,fontWeight:600,color:C.sub,marginBottom:6}}>ফসলের ধরন</div>
+            <select value={calcCrop} onChange={e=>{setCalcCrop(e.target.value);setCalcResult(null);}} style={{width:"100%",padding:"11px 13px",border:`1.5px solid ${C.purple}44`,borderRadius:10,fontSize:14,outline:"none"}}>
+              {["আম","ধান","আলু","গম","টমেটো","পেঁয়াজ"].map(c=><option key={c}>{c}</option>)}
+            </select>
+          </div>
+          <div style={{marginBottom:14}}>
+            <div style={{fontSize:13,fontWeight:600,color:C.sub,marginBottom:6}}>পরিমাণ (কেজি)</div>
+            <input type="number" placeholder="যেমন: ৫০০" value={calcQty} onChange={e=>{setCalcQty(e.target.value);setCalcResult(null);}} style={{width:"100%",padding:"11px 13px",border:`1.5px solid ${C.purple}44`,borderRadius:10,fontSize:14,outline:"none",boxSizing:"border-box"}}/>
+          </div>
+          <button onClick={calcProfit} disabled={!calcQty||calcLoading} style={{width:"100%",background:!calcQty||calcLoading?"#ddd":`linear-gradient(135deg,${C.purple},#9c27b0)`,color:"#fff",border:"none",borderRadius:12,padding:13,fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
+            {calcLoading?"⏳ AI হিসাব করছে...":"🤖 AI দিয়ে হিসাব করুন"}
+          </button>
+        </Card>
+
+        {calcResult&&(
+          <div style={{animation:"fadeUp .3s ease both"}}>
+            <div style={{background:`linear-gradient(135deg,${C.g1},${C.g3})`,borderRadius:16,padding:16,marginBottom:14,color:"#fff"}}>
+              <div style={{fontWeight:700,fontSize:14,marginBottom:12,opacity:.9}}>{calcResult.crop} — {calcResult.qty} কেজি</div>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+                {[["মোট আয়","৳"+calcResult.gross.toLocaleString(),"#fff"],["খরচ","৳"+calcResult.cost.toLocaleString(),"#ffcdd2"],["নীট লাভ","৳"+calcResult.net.toLocaleString(),"#b9f6ca"]].map(([l,v,c])=>(
+                  <div key={l} style={{background:"rgba(255,255,255,0.15)",borderRadius:10,padding:10,textAlign:"center"}}>
+                    <div style={{fontSize:10,opacity:.8,marginBottom:4}}>{l}</div>
+                    <div style={{fontWeight:800,fontSize:15,color:c}}>{v}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <Card>
+              <div style={{fontWeight:700,fontSize:13,color:C.purple,marginBottom:8}}>🤖 AI পরামর্শ</div>
+              <div style={{fontSize:13,color:C.sub,lineHeight:1.7}}>{calcResult.tips}</div>
+            </Card>
+          </div>
+        )}
+      </>}
+    </div>
+  );
+}
+
+// ── DISEASE MODULE ────────────────────────────────────────
+function DiseaseModule(){
+  const [tab,setTab]=useState("diagnose");
+  const [image,setImage]=useState(null);
+  const [imageData,setImageData]=useState(null);
+  const [imageMime,setImageMime]=useState("image/jpeg");
+  const [result,setResult]=useState(null);
+  const [loading,setLoading]=useState(false);
+  const [err,setErr]=useState("");
+  const [selectedCrop,setSelectedCrop]=useState("আম");
+  const [symptoms,setSymptoms]=useState([]);
+  const [textDiag,setTextDiag]=useState(null);
+  const [textLoading,setTextLoading]=useState(false);
+  const fileRef=useRef(null);
+
+  const SYMPTOM_OPTS=["পাতায় হলুদ দাগ","কালো দাগ","পোকার কামড়","ঝরে পড়ছে","পচন ধরেছে","ছত্রাক দেখা যাচ্ছে","শুকিয়ে যাচ্ছে","বিবর্ণ হয়েছে"];
+
+  const COMMON_DISEASES=[
+    {crop:"আম",disease:"অ্যানথ্রাকনোজ",symptoms:"কালো-বাদামি দাগ",treatment:"কপার ফাঙ্গিসাইড স্প্রে · সংক্রমিত অংশ কেটে ফেলুন",severity:"মাঝারি",icon:"🥭"},
+    {crop:"ধান",disease:"ব্লাস্ট রোগ",symptoms:"পাতায় ধূসর ডিম্বাকার দাগ",treatment:"ট্রাইসাইক্লাজল স্প্রে · নাইট্রোজেন কমান",severity:"উচ্চ",icon:"🌾"},
+    {crop:"আলু",disease:"লেট ব্লাইট",symptoms:"পাতায় জলীয় দাগ, পচা গন্ধ",treatment:"ম্যানকোজেব স্প্রে · আক্রান্ত গাছ সরান",severity:"উচ্চ",icon:"🥔"},
+    {crop:"টমেটো",disease:"আর্লি ব্লাইট",symptoms:"বৃদ্ধ পাতায় গাঢ় দাগ",treatment:"ক্লোরোথালোনিল স্প্রে · সুষম সার দিন",severity:"মাঝারি",icon:"🍅"},
+  ];
+
+  const handleImage = (e) => {
+    const file = e.target.files[0];
+    if(!file) return;
+    setImage(URL.createObjectURL(file));
+    setImageMime(file.type || "image/jpeg");
+    setResult(null); setErr("");
+    const reader = new FileReader();
+    reader.onload = ev => setImageData(ev.target.result.split(",")[1]);
+    reader.readAsDataURL(file);
+  };
+
+  const diagnoseImage = async () => {
+    if(!imageData) return;
+    setLoading(true); setResult(null); setErr("");
+    try{
+      const d = await apiFetch("/ai/diagnose-image",{method:"POST",body:JSON.stringify({image:imageData, crop:selectedCrop, mediaType:imageMime})});
+      setResult(d);
+    }catch(e){ setErr(e.message); }
+    setLoading(false);
+  };
+
+  const diagnoseBySymptoms = async () => {
+    if(symptoms.length===0) return;
+    setTextLoading(true); setTextDiag(null); setErr("");
+    try{
+      const d = await apiFetch("/ai/diagnose-symptoms",{method:"POST",body:JSON.stringify({crop:selectedCrop, symptoms})});
+      setTextDiag(d);
+    }catch(e){ setErr(e.message); }
+    setTextLoading(false);
+  };
+
+  const sevColor=s=>s==="উচ্চ"?C.red:s==="মাঝারি"?C.orange:C.g1;
+
+  return(
+    <div className="fade-up">
+      <TabBar tabs={[["diagnose","ছবি দিয়ে রোগ নির্ণয়"],["symptoms","লক্ষণ দিয়ে"],["library","রোগের তালিকা"]]} active={tab} onChange={setTab} color={C.red}/>
+      <ErrorBanner message={err} onClose={()=>setErr("")}/>
+
+      {tab==="diagnose"&&<>
+        <div style={{background:"linear-gradient(135deg,#c62828,#e53935)",borderRadius:14,padding:14,marginBottom:14,color:"#fff"}}>
+          <div style={{fontWeight:700,fontSize:15,marginBottom:2}}>🔬 AI ফসল রোগ নির্ণয়</div>
+          <div style={{fontSize:12,opacity:.85}}>ফসলের ছবি তুলুন — Claude AI তাৎক্ষণিক রোগ চিহ্নিত করবে</div>
+        </div>
+
+        <Card style={{marginBottom:14}}>
+          <div style={{fontSize:13,fontWeight:600,color:C.sub,marginBottom:8}}>ফসলের ধরন বেছে নিন</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
+            {["আম","ধান","আলু","গম","টমেটো","পেঁয়াজ"].map(c=>(
+              <button key={c} onClick={()=>setSelectedCrop(c)} style={{background:selectedCrop===c?C.red:"#f5f5f5",color:selectedCrop===c?"#fff":C.text,border:"none",borderRadius:20,padding:"6px 14px",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>
+                {c}
+              </button>
+            ))}
+          </div>
+
+          <div onClick={()=>fileRef.current.click()} style={{border:`2px dashed ${image?"#e53935":"#c8e6c9"}`,borderRadius:14,padding:image?4:30,textAlign:"center",cursor:"pointer",marginBottom:14,background:image?"#fff":"#fafafa"}}>
+            {image?(
+              <img src={image} style={{width:"100%",borderRadius:12,maxHeight:200,objectFit:"cover"}} alt="crop"/>
+            ):(
+              <>
+                <div style={{fontSize:48,marginBottom:8}}>📷</div>
+                <div style={{fontWeight:700,fontSize:14,color:C.g1}}>ছবি তুলুন বা আপলোড করুন</div>
+                <div style={{fontSize:12,color:C.muted,marginTop:4}}>আক্রান্ত পাতা বা ফলের কাছ থেকে ছবি তুলুন</div>
+              </>
+            )}
+            <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={handleImage} style={{display:"none"}}/>
+          </div>
+
+          {image&&!result&&(
+            <button onClick={diagnoseImage} disabled={loading} style={{width:"100%",background:loading?"#ddd":"linear-gradient(135deg,#c62828,#e53935)",color:"#fff",border:"none",borderRadius:12,padding:13,fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
+              {loading?"⏳ AI বিশ্লেষণ করছে...":"🔬 রোগ নির্ণয় করুন"}
+            </button>
+          )}
+          {image&&result&&(
+            <button onClick={()=>{setImage(null);setImageData(null);setImageMime("image/jpeg");setResult(null);fileRef.current.value="";}} style={{width:"100%",background:"#f5f5f5",color:C.text,border:"none",borderRadius:12,padding:10,fontSize:14,cursor:"pointer",fontFamily:"inherit"}}>
+              🔄 নতুন ছবি দিন
+            </button>
+          )}
+        </Card>
+
+        {result&&(
+          <div style={{animation:"fadeUp .3s ease both"}}>
+            <div style={{background:C.redp,border:`2px solid ${sevColor(result.severity)}`,borderRadius:16,padding:16,marginBottom:14}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+                <div>
+                  <div style={{fontWeight:800,fontSize:18,color:C.red}}>{result.disease}</div>
+                  <div style={{fontSize:12,color:C.sub,marginTop:2}}>🔬 নির্ভুলতা: {result.confidence==="high"?"উচ্চ ✓":result.confidence==="medium"?"মাঝারি":"কম"}</div>
+                </div>
+                <div style={{background:sevColor(result.severity),color:"#fff",borderRadius:10,padding:"4px 10px",fontSize:12,fontWeight:700}}>{result.severity} ঝুঁকি</div>
+              </div>
+              <div style={{background:"rgba(198,40,40,0.1)",borderRadius:10,padding:10,marginBottom:10}}>
+                <div style={{fontSize:12,fontWeight:700,color:C.red,marginBottom:4}}>⚡ {result.urgency}</div>
+                <div style={{fontSize:13,color:C.sub}}>{result.symptoms}</div>
+              </div>
+              <div style={{fontWeight:700,fontSize:13,color:C.text,marginBottom:8}}>💊 চিকিৎসা পদক্ষেপ:</div>
+              {(Array.isArray(result.treatment)?result.treatment:[result.treatment]).map((t,i)=>(
+                <div key={i} style={{display:"flex",gap:8,marginBottom:6,fontSize:13,color:C.sub}}>
+                  <div style={{width:22,height:22,background:C.red,color:"#fff",borderRadius:"50%",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700}}>{i+1}</div>
+                  {t}
+                </div>
+              ))}
+              {result.prevention&&<div style={{background:C.gp,borderRadius:10,padding:10,marginTop:10,fontSize:12,color:C.g1}}>🛡️ প্রতিরোধ: {result.prevention}</div>}
+            </div>
+          </div>
+        )}
+      </>}
+
+      {tab==="symptoms"&&<>
+        <Card style={{marginBottom:14}}>
+          <div style={{fontWeight:700,fontSize:15,color:C.red,marginBottom:14}}>📋 লক্ষণ দিয়ে রোগ খুঁজুন</div>
+          <div style={{fontSize:13,fontWeight:600,color:C.sub,marginBottom:8}}>ফসল বেছে নিন</div>
+          <select value={selectedCrop} onChange={e=>{setSelectedCrop(e.target.value);setSymptoms([]);setTextDiag(null);}} style={{width:"100%",padding:"10px 13px",border:"1.5px solid #ffcdd2",borderRadius:10,fontSize:14,outline:"none",marginBottom:14}}>
+            {["আম","ধান","আলু","গম","টমেটো","পেঁয়াজ"].map(c=><option key={c}>{c}</option>)}
+          </select>
+          <div style={{fontSize:13,fontWeight:600,color:C.sub,marginBottom:8}}>কী কী সমস্যা দেখছেন?</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:14}}>
+            {SYMPTOM_OPTS.map(s=>(
+              <button key={s} onClick={()=>setSymptoms(p=>p.includes(s)?p.filter(x=>x!==s):[...p,s])} style={{background:symptoms.includes(s)?C.red:"#f5f5f5",color:symptoms.includes(s)?"#fff":C.text,border:"none",borderRadius:20,padding:"7px 12px",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>
+                {symptoms.includes(s)?"✓ ":""}{s}
+              </button>
+            ))}
+          </div>
+          <button onClick={diagnoseBySymptoms} disabled={symptoms.length===0||textLoading} style={{width:"100%",background:symptoms.length===0||textLoading?"#ddd":"linear-gradient(135deg,#c62828,#e53935)",color:"#fff",border:"none",borderRadius:12,padding:13,fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
+            {textLoading?"⏳ AI নির্ণয় করছে...":"🔍 রোগ খুঁজুন"}
+          </button>
+        </Card>
+
+        {textDiag&&(
+          <Card style={{borderColor:"#ffcdd2",animation:"fadeUp .3s ease both"}}>
+            <div style={{fontWeight:800,fontSize:16,color:C.red,marginBottom:4}}>{textDiag.disease}</div>
+            <div style={{fontSize:11,background:C.redp,color:C.red,borderRadius:8,padding:"3px 10px",display:"inline-block",marginBottom:12,fontWeight:700}}>⚡ {textDiag.urgency}</div>
+            <div style={{fontWeight:700,fontSize:13,marginBottom:8}}>💊 চিকিৎসা:</div>
+            {(textDiag.treatment||[]).map((t,i)=>(
+              <div key={i} style={{display:"flex",gap:8,marginBottom:6,fontSize:13,color:C.sub}}>
+                <span style={{color:C.red,fontWeight:700,flexShrink:0}}>{i+1}.</span>{t}
+              </div>
+            ))}
+            {textDiag.medicine&&<div style={{background:"#fff3e0",borderRadius:10,padding:10,marginTop:10,fontSize:12,color:C.orange}}>💊 ওষুধ: {textDiag.medicine}</div>}
+          </Card>
+        )}
+      </>}
+
+      {tab==="library"&&<>
+        <div style={{fontWeight:700,fontSize:14,color:C.text,marginBottom:10}}>📚 সাধারণ রোগের তালিকা</div>
+        {COMMON_DISEASES.map((d,i)=>(
+          <Card key={i} style={{marginBottom:10,borderColor:sevColor(d.severity)+"33"}}>
+            <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
+              <div style={{fontSize:34,flexShrink:0}}>{d.icon}</div>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                  <div>
+                    <div style={{fontWeight:700,fontSize:14}}>{d.disease}</div>
+                    <div style={{fontSize:12,color:C.sub}}>{d.crop}</div>
+                  </div>
+                  <div style={{background:sevColor(d.severity),color:"#fff",borderRadius:8,padding:"3px 8px",fontSize:11,fontWeight:700,flexShrink:0}}>{d.severity}</div>
+                </div>
+                <Divider/>
+                <div style={{fontSize:12,color:C.sub,marginBottom:6}}><b>লক্ষণ:</b> {d.symptoms}</div>
+                <div style={{background:C.gp,borderRadius:8,padding:8,fontSize:12,color:C.g1}}><b>চিকিৎসা:</b> {d.treatment}</div>
+              </div>
+            </div>
+          </Card>
+        ))}
+      </>}
+    </div>
+  );
+}
+
+// ── DASHBOARD ─────────────────────────────────────────────
+function Dashboard({setModule}){
+  const {user} = useAuth();
+  const quick=[
+    {icon:"🥭",label:"ফসল বাজার",key:"crop",color:C.g1,bg:C.gp},
+    {icon:"⛅",label:"আবহাওয়া",key:"weather",color:"#1565c0",bg:"#e3f2fd"},
+    {icon:"🤖",label:"AI পরামর্শ",key:"advisory",color:C.purple,bg:C.purplep},
+    {icon:"🔬",label:"রোগ নির্ণয়",key:"disease",color:"#c62828",bg:"#ffebee"},
+    {icon:"👨‍🌾",label:"শ্রমিক",key:"labour",color:C.orange,bg:C.orangep},
+    {icon:"🚛",label:"পরিবহন",key:"transport",color:C.blue,bg:C.bluep},
+    {icon:"🌱",label:"ডিলার",key:"dealer",color:C.brown,bg:C.brownp},
+    {icon:"💳",label:"অর্থায়ন",key:"finance",color:C.purple,bg:C.purplep},
+  ];
+
+  return(
+    <div className="fade-up">
+      <div style={{background:`linear-gradient(135deg,${C.g1} 0%,${C.g3} 100%)`,borderRadius:18,padding:18,marginBottom:16,color:C.white,position:"relative",overflow:"hidden"}}>
+        <div style={{position:"absolute",right:-20,top:-20,fontSize:100,opacity:.08}}>🌾</div>
+        <div style={{fontSize:13,opacity:.85,marginBottom:2}}>স্বাগতম 👋</div>
+        <div style={{fontWeight:800,fontSize:22,marginBottom:2}}>{user?user.name:"অতিথি"}</div>
+        <div style={{fontSize:13,opacity:.85,marginBottom:14}}>📍 {user?.location||"—"} · {user&&<KYCBadge verified={user.kyc_status==="verified"}/>}</div>
+        {user&&<div style={{display:"flex",gap:10}}>
+          {[[user.credit_score,"ক্রেডিট স্কোর"],[user.role==="farmer"?"কৃষক":user.role,"ভূমিকা"]].map(([v,l])=>(
+            <div key={l} style={{background:"rgba(255,255,255,0.18)",backdropFilter:"blur(8px)",borderRadius:12,padding:"8px 0",flex:1,textAlign:"center"}}>
+              <div style={{fontWeight:800,fontSize:15}}>{v}</div>
+              <div style={{fontSize:10,opacity:.85}}>{l}</div>
+            </div>
+          ))}
+        </div>}
+      </div>
+
+      <div style={{fontWeight:700,fontSize:15,color:C.text,marginBottom:10}}>দ্রুত সেবা</div>
+      <div style={{display:"flex",gap:8,marginBottom:16,overflowX:"auto",paddingBottom:4}}>
+        {quick.map(a=>(
+          <div key={a.key} onClick={()=>setModule(a.key)} style={{background:a.bg,borderRadius:14,padding:"12px 10px",textAlign:"center",cursor:"pointer",flexShrink:0,minWidth:70}}>
+            <div style={{fontSize:26,marginBottom:4}}>{a.icon}</div>
+            <div style={{fontSize:10,fontWeight:700,color:a.color,whiteSpace:"nowrap"}}>{a.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{background:"#fffde7",border:"1px solid #ffe082",borderRadius:12,padding:"10px 14px",display:"flex",gap:10,alignItems:"center"}}>
+        <span style={{fontSize:22}}>💡</span>
+        <div>
+          <div style={{fontWeight:700,fontSize:13,color:"#795548"}}>সব ডেটা এখন লাইভ সার্ভার থেকে আসছে</div>
+          <div style={{fontSize:12,color:C.muted}}>ফসল, বিড, চাকরি, ওয়ালেট — সব সংরক্ষিত হচ্ছে ডাটাবেজে</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── MAIN APP ───────────────────────────────────────────────
+const HEADER_COLORS={
+  home:[C.g1,C.g3],crop:[C.g1,C.g3],labour:[C.orange,C.orange2],
+  transport:[C.blue,C.blue2],dealer:[C.brown,C.brown2],finance:[C.blue,C.blue2],
+  weather:["#1565c0","#0288d1"],advisory:[C.purple,"#9c27b0"],disease:["#c62828","#e53935"],
+};
+const TITLES={
+  home:"NADE Platform",crop:"ফসল বাজার 🥭",labour:"শ্রমিক বাজার 👨‍🌾",
+  transport:"পরিবহন 🚛",dealer:"কৃষি ডিলার 🌱",finance:"অর্থায়ন ও ওয়ালেট 💳",
+  weather:"আবহাওয়া পূর্বাভাস ⛅",advisory:"AI কৃষি পরামর্শ 🤖",disease:"ফসল রোগ নির্ণয় 🔬",
+};
+
+function MainApp(){
+  const {user,logout} = useAuth();
+  const [active,setActive]=useState("home");
+  const [drawer,setDrawer]=useState(false);
+  const [hc1,hc2]=HEADER_COLORS[active]||[C.g1,C.g3];
+
+  const goTo=(key)=>{setActive(key);setDrawer(false);};
+
+  const BOTTOM=[
+    {key:"home",icon:"🏠",label:"হোম"},
+    {key:"crop",icon:"🥭",label:"ফসল"},
+    {key:"weather",icon:"⛅",label:"আবহাওয়া"},
+    {key:"advisory",icon:"🤖",label:"AI পরামর্শ"},
+    {key:"disease",icon:"🔬",label:"রোগ নির্ণয়"},
+    {key:"__more__",icon:"☰",label:"আরও"},
+  ];
+  const DRAWER_ITEMS=[
+    {key:"labour",icon:"👨‍🌾",label:"শ্রমিক বাজার",color:C.orange},
+    {key:"transport",icon:"🚛",label:"পরিবহন",color:C.blue},
+    {key:"dealer",icon:"🌱",label:"কৃষি ডিলার",color:C.brown},
+    {key:"finance",icon:"💳",label:"অর্থায়ন ও ওয়ালেট",color:C.purple},
+  ];
+
+  return(
+    <div style={{fontFamily:"'Hind Siliguri','Noto Sans Bengali',sans-serif",background:C.gb,minHeight:"100vh"}}>
+      <div style={{background:`linear-gradient(135deg,${hc1},${hc2})`,position:"sticky",top:0,zIndex:100,boxShadow:"0 3px 20px rgba(0,0,0,0.2)"}}>
+        <div style={{maxWidth:480,margin:"0 auto",padding:"13px 18px 11px"}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <div>
+              <div style={{color:"rgba(255,255,255,0.65)",fontSize:10,fontWeight:700,letterSpacing:2,textTransform:"uppercase"}}>NADE · নওগাঁ পাইলট</div>
+              <div style={{color:"#fff",fontSize:18,fontWeight:700}}>{TITLES[active]||active}</div>
+            </div>
+            <div style={{display:"flex",gap:8,alignItems:"center"}}>
+              <div className="pulse" style={{background:"rgba(255,255,255,0.18)",borderRadius:10,padding:"5px 10px",fontSize:11,color:"#fff",fontWeight:600}}>🟢 লাইভ</div>
+              {user
+                ? <button onClick={logout} style={{background:"rgba(255,255,255,0.18)",border:"none",borderRadius:10,padding:"5px 10px",fontSize:11,color:"#fff",fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>লগআউট</button>
+                : <span style={{background:"rgba(255,255,255,0.18)",borderRadius:10,padding:"5px 10px",fontSize:11,color:"#fff",fontWeight:600}}>অতিথি</span>}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {drawer&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:250}} onClick={()=>setDrawer(false)}>
+          <div style={{position:"absolute",bottom:70,left:0,right:0,maxWidth:480,margin:"0 auto",background:"#fff",borderRadius:"20px 20px 0 0",padding:"20px 16px 16px"}} onClick={e=>e.stopPropagation()}>
+            <div style={{fontWeight:700,fontSize:14,color:C.muted,marginBottom:14,textAlign:"center"}}>আরও সেবা</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              {DRAWER_ITEMS.map(d=>(
+                <button key={d.key} onClick={()=>goTo(d.key)} style={{background:d.key===active?"#f0f0f0":"#fafafa",border:`1.5px solid ${d.key===active?d.color:"#eee"}`,borderRadius:14,padding:14,display:"flex",gap:10,alignItems:"center",cursor:"pointer",fontFamily:"inherit"}}>
+                  <span style={{fontSize:26}}>{d.icon}</span>
+                  <span style={{fontWeight:700,fontSize:13,color:d.color,textAlign:"left"}}>{d.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div style={{maxWidth:480,margin:"0 auto",padding:"14px 13px 96px"}}>
+        {active==="home"&&<Dashboard setModule={goTo}/>}
+        {active==="crop"&&<CropModule/>}
+        {active==="labour"&&<LabourModule/>}
+        {active==="transport"&&<TransportModule/>}
+        {active==="dealer"&&<DealerModule/>}
+        {active==="finance"&&<FinanceModule/>}
+        {active==="weather"&&<WeatherModule/>}
+        {active==="advisory"&&<AdvisoryModule/>}
+        {active==="disease"&&<DiseaseModule/>}
+      </div>
+
+      <div style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderTop:"1px solid #e8f5e9",boxShadow:"0 -4px 24px rgba(0,0,0,0.09)",zIndex:200}}>
+        <div style={{maxWidth:480,margin:"0 auto",display:"flex"}}>
+          {BOTTOM.map(m=>{
+            const isMore=m.key==="__more__";
+            const isActive=isMore?drawer:(active===m.key);
+            return(
+              <button key={m.key} onClick={()=>isMore?setDrawer(d=>!d):goTo(m.key)} style={{
+                flex:1,padding:"10px 2px 8px",border:"none",background:"transparent",cursor:"pointer",
+                display:"flex",flexDirection:"column",alignItems:"center",gap:2,
+                borderTop:isActive?`3px solid ${hc1}`:"3px solid transparent",
+              }}>
+                <span style={{fontSize:19}}>{m.icon}</span>
+                <span style={{fontSize:9,fontWeight:isActive?700:500,color:isActive?hc1:C.faint,fontFamily:"inherit"}}>{m.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Root(){
+  const {user,checking} = useAuth();
+  if(checking) return <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}><Spinner label="লোড হচ্ছে..."/></div>;
+  // Browsing is allowed without login (crops/labour/transport/dealers are public GETs),
+  // but actions that write data (bids, job posts, bookings, orders, loans, wallet) require it.
+  // We still show the login screen first for a clear, single entry point;
+  // remove this gate if you want a fully public "browse without account" experience.
+  if(!user) return <AuthScreen/>;
+  return <MainApp/>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(
+  <AuthProvider><Root/></AuthProvider>
+);
+</script>
+</body>
+</html>
